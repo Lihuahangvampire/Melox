@@ -17,7 +17,7 @@ miuix = "0.9.5-rc06"
 reorderable = "3.1.0"
 taglib = "1.0.6"
 tinypinyin = "2.0.3"
-quickjs = "1.4.6"
+quickjsWrapper = "3.2.0"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -42,7 +42,7 @@ miuix-ui = { group = "top.yukonga.miuix.kmp", name = "miuix-ui-android", version
 reorderable = { module = "sh.calvin.reorderable:reorderable", version.ref = "reorderable" }
 taglib = { module = "io.github.kyant0:taglib", version.ref = "taglib" }
 tinypinyin = { group = "com.github.promeg", name = "tinypinyin", version.ref = "tinypinyin" }
-quickjs-android = { group = "io.github.taoweiji.quickjs", name = "quickjs-android", version.ref = "quickjs" }
+quickjs-wrapper-android = { group = "wang.harlon.quickjs", name = "wrapper-android", version.ref = "quickjsWrapper" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

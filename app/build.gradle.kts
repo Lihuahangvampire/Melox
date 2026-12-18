@@ -220,7 +220,7 @@ dependencies {
     implementation(libs.reorderable)
     implementation(libs.taglib)
     implementation(libs.tinypinyin)
-    implementation(libs.quickjs.android)
+    implementation(libs.quickjs.wrapper.android)
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(libs.androidx.junit)

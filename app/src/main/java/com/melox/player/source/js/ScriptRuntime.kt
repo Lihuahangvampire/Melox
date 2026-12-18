@@ -1,19 +1,14 @@
 package com.melox.player.source.js
 
 import android.util.Log
-import com.quickjs.JSArray
-import com.quickjs.JSContext
-import com.quickjs.JSFunction
-import com.quickjs.JSObject
-import com.quickjs.JavaCallback
-import com.quickjs.JavaVoidCallback
-import com.quickjs.JSValue
-import com.quickjs.QuickJS
+import com.whl.quickjs.android.QuickJSLoader
+import com.whl.quickjs.wrapper.JSCallFunction
+import com.whl.quickjs.wrapper.JSFunction
+import com.whl.quickjs.wrapper.JSObject
+import com.whl.quickjs.wrapper.QuickJSContext
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.withContext
-import org.json.JSONArray
-import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
@@ -25,6 +20,10 @@ import java.util.concurrent.Executors
  * All engine access is confined to a dedicated single-thread executor so the single-threaded
  * QuickJS runtime is never touched concurrently. The bridge exposes `globalThis.lx` with the
  * event registry (`on`), host event emitter (`send`), HTTP (`request`) and `utils.crypto.md5`.
+ *
+ * Engine: [HarlonWang/quickjs-wrapper](https://github.com/HarlonWang/quickjs-wrapper) 3.2.0.
+ * Its native layer drains pending Promise jobs after every `evaluate`/`call`, so awaiting an
+ * async event handler resolves synchronously from the host thread without a custom event loop.
  */
 class ScriptRuntime {
 
@@ -33,8 +32,7 @@ class ScriptRuntime {
     }
     private val engineDispatcher: CoroutineDispatcher = engineExecutor.asCoroutineDispatcher()
 
-    private var quickJS: QuickJS? = null
-    private var context: JSContext? = null
+    private var context: QuickJSContext? = null
     private val listeners = mutableMapOf<String, JSFunction>()
 
     @Volatile
@@ -45,13 +43,12 @@ class ScriptRuntime {
      * `inited` event. Must be called on a background thread.
      */
     suspend fun load(raw: String, fileName: String): ScriptInited = withContext(engineDispatcher) {
-        val q = QuickJS.createRuntime()
-        val c = q.createContext()
-        quickJS = q
+        ensureLoader()
+        val c = QuickJSContext.create()
         context = c
         installBridge(c)
         runCatching {
-            c.executeVoidScript(raw, fileName)
+            c.evaluate(raw, fileName)
         }.onFailure {
             Log.e(TAG, "Failed to evaluate source script", it)
             release()
@@ -60,84 +57,231 @@ class ScriptRuntime {
         inited ?: ScriptInited(status = false, sources = emptyList())
     }
 
-    private fun installBridge(c: JSContext) {
-        val eventNames = JSObject(c)
-            .set(EVENT_REQUEST, EVENT_REQUEST)
-            .set(EVENT_INITED, EVENT_INITED)
+    /**
+     * Invokes the script's `request` event handler and waits for its async Promise to settle,
+     * returning the resolved playable URL.
+     *
+     * @param sourceId Platform identifier reported by the script (e.g. `tx`, `wy`).
+     * @param action Request action, e.g. `musicUrl`.
+     * @param quality Quality level, mapped to `info.type` (e.g. `320k`).
+     * @param musicInfo Script-side song descriptor (identifiers, name, singer, etc.).
+     */
+    suspend fun resolveMusicUrl(
+        sourceId: String,
+        action: String,
+        quality: String,
+        musicInfo: Map<String, Any?>,
+    ): String = withContext(engineDispatcher) {
+        val c = context ?: throw IllegalStateException("JS runtime has been released")
+        val handler = listeners[EVENT_REQUEST]
+            ?: throw IllegalStateException("Source script did not register a request handler")
 
-        val onFn = JSFunction(c, JavaVoidCallback { _, args ->
-            val event = args.getString(0) ?: return@JavaVoidCallback
-            val handler = args.getObject(1) as? JSFunction ?: return@JavaVoidCallback
-            listeners[event] = handler
-        })
+        val musicInfoObj = buildJsObject(c, musicInfo)
+        val infoObj = c.createNewJSObject()
+        infoObj.setProperty("type", quality)
+        infoObj.setProperty("musicInfo", musicInfoObj)
 
-        val sendFn = JSFunction(c, JavaVoidCallback { _, args ->
-            val event = args.getString(0) ?: return@JavaVoidCallback
-            val payload = args.getObject(1)
+        val arg = c.createNewJSObject()
+        arg.setProperty("source", sourceId)
+        arg.setProperty("action", action)
+        arg.setProperty("info", infoObj)
+
+        val result = handler.call(arg)
+        resolveSettledValue(result)
+    }
+
+    private fun installBridge(c: QuickJSContext) {
+        val global = c.getGlobalObject()
+
+        val eventNames = c.createNewJSObject().apply {
+            setProperty("request", EVENT_REQUEST)
+            setProperty("inited", EVENT_INITED)
+        }
+
+        val onFn = JSCallFunction { args ->
+            val event = args.firstOrNull() as? String ?: return@JSCallFunction null
+            val handler = args.getOrNull(1) as? JSFunction
+            handler?.let {
+                it.hold()
+                listeners[event] = it
+            }
+            null
+        }
+
+        val sendFn = JSCallFunction { args ->
+            val event = args.firstOrNull() as? String
+            val payload = args.getOrNull(1) as? JSObject
             if (event == EVENT_INITED && payload != null) {
                 inited = parseInited(payload)
             }
-        })
+            null
+        }
 
-        val requestFn = JSFunction(c, JavaVoidCallback { _, args ->
-            val url = args.getString(0) ?: return@JavaVoidCallback
-            val options = args.getObject(1)
-            val callback = args.getObject(2) as? JSFunction
-            val result = runCatching { httpExchange(url, options) }.getOrElse { cause ->
-                Log.e(TAG, "request failed for $url", cause)
+        val requestFn = JSCallFunction { args ->
+            val url = args.firstOrNull() as? String ?: return@JSCallFunction null
+            val options = args.getOrNull(1) as? JSObject
+            val callback = args.getOrNull(2) as? JSFunction
+            val result = runCatching { httpExchange(url, options) }.getOrNull()
+
+            val response = c.createNewJSObject()
+            response.setProperty("statusCode", result?.first ?: 0)
+            response.setProperty("body", result?.second.orEmpty())
+            val bodyText = result?.second.orEmpty()
+            // Error slot: null on success, a plain object carrying the failure reason otherwise.
+            val err: Any? = if (result == null) {
+                c.createNewJSObject().apply { setProperty("message", "HTTP request failed") }
+            } else {
                 null
             }
-            // On success the error slot is JS undefined (falsy); on failure an empty error object.
-            val err: JSObject = if (result == null) JSObject(c) else JSValue.Undefined(c)
-            val status = result?.first ?: 0
-            val bodyText = result?.second.orEmpty()
-            val response = JSObject(c).set("statusCode", status).set("body", bodyText)
-            val callArgs = JSArray(c)
-            callArgs.push(err)
-            callArgs.push(response)
-            callArgs.push(bodyText)
-            callback?.call(JSValue.Undefined(c), callArgs)
-        })
+            callback?.call(err, response, bodyText)
+            response.release()
+            (err as? JSObject)?.release()
+            null
+        }
 
-        val md5Fn = JSFunction(c, JavaCallback { _, args ->
-            md5Hex(args.getString(0).orEmpty())
-        })
+        val md5Fn = JSCallFunction { args ->
+            md5Hex(args.firstOrNull() as? String ?: "")
+        }
 
-        val crypto = JSObject(c).set("md5", md5Fn)
-        val utils = JSObject(c).set("crypto", crypto)
+        // Minimal timer shim: the single-thread host owns no timer thread, so `setTimeout` is
+        // accepted for LX script compatibility but its callback is not scheduled. A hung
+        // request therefore cannot early-reject; real network timeouts are enforced by the
+        // bridge HTTP call itself.
+        val setTimeoutFn = JSCallFunction { 0 }
+        val clearTimeoutFn = JSCallFunction { null }
 
-        val lx = JSObject(c)
-            .set("EVENT_NAMES", eventNames)
-            .set("on", onFn)
-            .set("send", sendFn)
-            .set("request", requestFn)
-            .set("utils", utils)
-        c.set("lx", lx)
+        val crypto = c.createNewJSObject().apply { setProperty("md5", md5Fn) }
+        val utils = c.createNewJSObject().apply { setProperty("crypto", crypto) }
+
+        val lx = c.createNewJSObject().apply {
+            setProperty("EVENT_NAMES", eventNames)
+            setProperty("on", onFn)
+            setProperty("send", sendFn)
+            setProperty("request", requestFn)
+            setProperty("utils", utils)
+        }
+
+        global.setProperty("lx", lx)
+        global.setProperty("setTimeout", setTimeoutFn)
+        global.setProperty("clearTimeout", clearTimeoutFn)
     }
 
     private fun parseInited(payload: JSObject): ScriptInited {
-        val status = payload.getBoolean("status")
-        val sourcesObj = payload.getObject("sources") ?: return ScriptInited(status, emptyList())
-        val sourcesJson = sourcesObj.toJSONObject()
-        val sources = ArrayList<ScriptSourceMeta>()
-        val keys: Iterator<String> = sourcesJson.keys()
-        while (keys.hasNext()) {
-            val key = keys.next()
-            val obj = sourcesJson.optJSONObject(key) ?: continue
-            val name = obj.optString("name").ifBlank { key }
-            val actions = obj.optJSONArray("actions")?.toStringList().orEmpty()
-            val qualitys = obj.optJSONArray("qualitys")?.toStringList().orEmpty()
-            sources.add(ScriptSourceMeta(sourceId = key, displayName = name, actions = actions, qualitys = qualitys))
+        val status = payload.getProperty("status") as? Boolean ?: false
+        val sourcesObj = payload.getJSObject("sources") ?: return ScriptInited(status, emptyList())
+        val sourceMap = sourcesObj.toMap()
+        val sources = sourceMap.entries.mapNotNull { (key, value) ->
+            val obj = value as? Map<*, *> ?: return@mapNotNull null
+            val name = obj["name"] as? String ?: key
+            val actions = (obj["actions"] as? List<*>)?.map { it.toString() }.orEmpty()
+            val qualitys = (obj["qualitys"] as? List<*>)?.map { it.toString() }.orEmpty()
+            ScriptSourceMeta(
+                sourceId = key,
+                displayName = name,
+                actions = actions,
+                qualitys = qualitys,
+            )
         }
         return ScriptInited(status, sources)
     }
 
-    private fun JSONArray.toStringList(): List<String> {
-        val result = ArrayList<String>(length())
-        for (i in 0 until length()) {
-            result.add(optString(i))
+    /** Converts a plain Kotlin map into a JS object for passing to the script handler. */
+    private fun buildJsObject(c: QuickJSContext, map: Map<String, Any?>): JSObject {
+        val obj = c.createNewJSObject()
+        map.forEach { (key, value) ->
+            when (value) {
+                null -> Unit
+                is String -> obj.setProperty(key, value)
+                is Int -> obj.setProperty(key, value)
+                is Long -> obj.setProperty(key, value)
+                is Boolean -> obj.setProperty(key, value)
+                is Double -> obj.setProperty(key, value)
+                is Map<*, *> -> {
+                    @Suppress("UNCHECKED_CAST")
+                    obj.setProperty(key, buildJsObject(c, value as Map<String, Any?>))
+                }
+                is List<*> -> {
+                    val arr = c.createNewJSArray()
+                    value.forEachIndexed { index, item ->
+                        arr.set(toJsArgument(c, item), index)
+                    }
+                    obj.setProperty(key, arr)
+                }
+                else -> obj.setProperty(key, value.toString())
+            }
         }
-        return result
+        return obj
+    }
+
+    private fun toJsArgument(c: QuickJSContext, value: Any?): Any? = when (value) {
+        null -> null
+        is String -> value
+        is Int -> value
+        is Long -> value
+        is Boolean -> value
+        is Double -> value
+        is Map<*, *> -> {
+            @Suppress("UNCHECKED_CAST")
+            buildJsObject(c, value as Map<String, Any?>)
+        }
+        is List<*> -> {
+            val arr = c.createNewJSArray()
+            value.forEachIndexed { index, item -> arr.set(toJsArgument(c, item), index) }
+            arr
+        }
+        else -> value.toString()
+    }
+
+    /**
+     * If [result] is a Promise, registers fulfillment/rejection callbacks and drains pending
+     * jobs (done by the native wrapper) until the Promise settles. Plain values are returned
+     * as-is.
+     */
+    private fun resolveSettledValue(result: Any?): String {
+        val promise = result as? JSObject
+        val then = promise?.getJSFunction("then")
+        if (promise == null || then == null) {
+            return extractUrl(result)
+        }
+
+        var settled: Any? = null
+        var rejectedMessage: String? = null
+        val onFulfill = JSCallFunction { args ->
+            settled = args.firstOrNull()
+            null
+        }
+        val onReject = JSCallFunction { args ->
+            rejectedMessage = describeReason(args.firstOrNull())
+            null
+        }
+
+        val fulfillPromise = then.call(onFulfill, onReject)
+        (fulfillPromise as? JSObject)?.release()
+        then.release()
+        promise.release()
+
+        if (rejectedMessage != null) {
+            throw IllegalStateException(rejectedMessage)
+        }
+        return extractUrl(settled)
+    }
+
+    private fun extractUrl(value: Any?): String = when (value) {
+        is String -> value
+        is JSObject -> {
+            val url = value.getString("url")
+            value.release()
+            url ?: throw IllegalStateException("Source returned an object without a playable url")
+        }
+        null -> throw IllegalStateException("Source returned an empty result")
+        else -> value.toString()
+    }
+
+    private fun describeReason(value: Any?): String = when (value) {
+        is String -> value
+        is JSObject -> value.stringify().also { value.release() }
+        null -> "Unknown rejection"
+        else -> value.toString()
     }
 
     private fun httpExchange(url: String, options: JSObject?): Pair<Int, String> {
@@ -146,11 +290,9 @@ class ScriptRuntime {
         connection.connectTimeout = DEFAULT_TIMEOUT
         connection.readTimeout = DEFAULT_TIMEOUT
 
-        options?.getObject("headers")?.toJSONObject()?.let { headersJson ->
-            val headerKeys: Iterator<String> = headersJson.keys()
-            while (headerKeys.hasNext()) {
-                val header = headerKeys.next()
-                connection.setRequestProperty(header, headersJson.optString(header))
+        options?.getJSObject("headers")?.toMap()?.forEach { (header, headerValue) ->
+            if (headerValue != null) {
+                connection.setRequestProperty(header, headerValue.toString())
             }
         }
 
@@ -173,11 +315,11 @@ class ScriptRuntime {
     }
 
     private fun release() {
-        context?.close()
-        quickJS?.close()
-        context = null
-        quickJS = null
+        listeners.values.forEach { it.release() }
         listeners.clear()
+        context?.destroy()
+        context = null
+        inited = null
     }
 
     /** Releases the engine and its native context. Safe to call once. */
@@ -191,5 +333,19 @@ class ScriptRuntime {
         private const val DEFAULT_TIMEOUT = 8000
         private const val EVENT_REQUEST = "request"
         private const val EVENT_INITED = "inited"
+
+        @Volatile
+        private var loaderInitialized = false
+
+        private fun ensureLoader() {
+            if (!loaderInitialized) {
+                synchronized(ScriptRuntime::class.java) {
+                    if (!loaderInitialized) {
+                        QuickJSLoader.init()
+                        loaderInitialized = true
+                    }
+                }
+            }
+        }
     }
 }
