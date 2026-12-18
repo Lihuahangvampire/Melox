@@ -7,6 +7,9 @@ import com.melox.player.R
 import com.melox.player.model.LocalPlaylist
 import com.melox.player.model.MusicTrack
 import com.melox.player.model.ScanStatus
+import com.melox.player.source.RemoteTrack
+import com.melox.player.source.js.ScriptSearchStatus
+import com.melox.player.source.js.ScriptSourceMeta
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.setValue
@@ -36,6 +39,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import com.melox.player.ui.component.LazyColumn
 import com.melox.player.ui.component.PageCard
+import com.melox.player.ui.component.remote.RemoteMusicSearchPanel
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
@@ -142,6 +146,13 @@ fun HomeScreen(
     onPlaylistClick: (LocalPlaylist) -> Unit,
     onRecommendationClick: (MusicTrack, List<MusicTrack>) -> Unit,
     onRecommendationGestureActiveChanged: (Boolean) -> Unit,
+    remoteSearchAnchor: Pair<String, ScriptSourceMeta>?,
+    remoteSearchQuery: String,
+    remoteSearchResults: List<RemoteTrack>,
+    remoteSearchStatus: ScriptSearchStatus,
+    onRemoteQueryChange: (String) -> Unit,
+    onRemoteSearch: () -> Unit,
+    onRemotePlayResult: (RemoteTrack) -> Unit,
     scrollBehavior: ScrollBehavior,
     listState: LazyListState,
     landscape: Boolean,
@@ -161,15 +172,33 @@ fun HomeScreen(
                 playlistGridColumnCount(landscape, contentPadding.gridViewportWidth(viewportWidth, layoutDirection))
             }
         }
+        Column(Modifier.fillMaxSize()) {
+        val hasRemotePanel = remoteSearchAnchor != null
+        if (hasRemotePanel) {
+            RemoteMusicSearchPanel(
+                searchQuery = remoteSearchQuery,
+                results = remoteSearchResults,
+                status = remoteSearchStatus,
+                onQueryChange = onRemoteQueryChange,
+                onSearch = onRemoteSearch,
+                onPlayResult = onRemotePlayResult,
+                horizontalPadding = 16.dp,
+                modifier = Modifier
+                    .padding(
+                        top = contentPadding.calculateTopPadding() + 12.dp,
+                        bottom = HomeRecommendationSectionBottomSpacing,
+                    ),
+            )
+        }
         LazyColumn(
             state = listState,
             modifier = Modifier
-                .fillMaxSize()
+                .weight(1f)
                 .scrollEndHaptic()
                 .overScrollVertical(scrollBehavior = scrollBehavior)
                 .nestedScroll(scrollBehavior.nestedScrollConnection),
             contentPadding = contentPadding.adjustPadding(
-                top = { it + 12.dp },
+                top = { if (hasRemotePanel) 12.dp else it + 12.dp },
                 bottom = { it + 12.dp },
             ),
             overscrollEffect = null,
@@ -338,6 +367,7 @@ fun HomeScreen(
                     }
                 }
             }
+        }
         }
     }
 }

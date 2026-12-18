@@ -15,6 +15,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.melox.player.model.AppSettings
 import com.melox.player.model.MusicTrack
 import com.melox.player.model.ScanStatus
+import com.melox.player.source.js.ScriptSearchStatus
 import com.melox.player.ui.screen.home.HomeRecommendations
 import com.melox.player.ui.screen.home.HomeScreen
 import com.melox.player.ui.theme.MeloxTheme
@@ -53,6 +54,13 @@ class HomeStartupLayoutTest {
                                     onPlaylistClick = {},
                                     onRecommendationClick = { _, _ -> },
                                     onRecommendationGestureActiveChanged = {},
+                                    remoteSearchAnchor = null,
+                                    remoteSearchQuery = "",
+                                    remoteSearchResults = emptyList(),
+                                    remoteSearchStatus = ScriptSearchStatus.Idle,
+                                    onRemoteQueryChange = {},
+                                    onRemoteSearch = {},
+                                    onRemotePlayResult = {},
                                     scrollBehavior = MiuixScrollBehavior(),
                                     listState = listState,
                                     landscape = false,

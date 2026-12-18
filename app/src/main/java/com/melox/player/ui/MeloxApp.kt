@@ -1372,6 +1372,10 @@ fun MeloxApp(
                         scrollBehavior = homeScrollBehavior,
                         useSmallTopAppBar = useSmallTopAppBar,
                     ) { contentPadding, scrollBehavior ->
+                        val remoteSearchAnchor by viewModel.searchAnchor.collectAsStateWithLifecycle()
+                        val remoteSearchQuery by viewModel.scriptQuery.collectAsStateWithLifecycle()
+                        val remoteSearchResults by viewModel.searchResults.collectAsStateWithLifecycle()
+                        val remoteSearchStatus by viewModel.searchStatus.collectAsStateWithLifecycle()
                         HomeScreen(
                             tracks = uiState.tracks,
                             recommendations = homeRecommendations,
@@ -1412,6 +1416,13 @@ fun MeloxApp(
                             onRecommendationGestureActiveChanged = { active ->
                                 homeRecommendationGestureActive = active
                             },
+                            remoteSearchAnchor = remoteSearchAnchor,
+                            remoteSearchQuery = remoteSearchQuery,
+                            remoteSearchResults = remoteSearchResults,
+                            remoteSearchStatus = remoteSearchStatus,
+                            onRemoteQueryChange = viewModel::setScriptQuery,
+                            onRemoteSearch = viewModel::runScriptSearch,
+                            onRemotePlayResult = viewModel::playSearchResult,
                             scrollBehavior = scrollBehavior,
                             listState = homeListState,
                             landscape = windowWidth > windowHeight,
