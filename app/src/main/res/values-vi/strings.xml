@@ -583,4 +583,10 @@
     <string name="welcome_continue">Tiếp tục</string>
     <string name="lyrics_advance">Chuyển dòng sớm</string>
     <string name="lyrics_advance_summary">Hiển thị dòng lời tiếp theo sớm tối đa 2 giây với lời có mốc thời gian theo từng từ. Hiệu ứng từng từ vẫn theo thời điểm gốc (không áp dụng cho lời có nhiều giọng hát chính).</string>
+    <string name="remote_search_title">Tìm trực tuyến</string>
+    <string name="remote_search_hint">Tìm bài hát trực tuyến</string>
+    <string name="remote_search_action">Tìm</string>
+    <string name="remote_search_loading">Đang tìm…</string>
+    <string name="remote_search_empty">Không có kết quả</string>
+    <string name="remote_search_failed">Tìm thất bại: %1$s</string>
 </resources>

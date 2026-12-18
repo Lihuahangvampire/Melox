@@ -567,4 +567,10 @@
     <string name="welcome_continue">繼續</string>
     <string name="lyrics_advance">提前換行</string>
     <string name="lyrics_advance_summary">逐字歌詞最多提前 2 秒切換到下一行，逐字動畫保持原時序（多主唱歌詞不受影響）</string>
+    <string name="remote_search_title">線上搜尋</string>
+    <string name="remote_search_hint">搜尋線上歌曲</string>
+    <string name="remote_search_action">搜尋</string>
+    <string name="remote_search_loading">搜尋中…</string>
+    <string name="remote_search_empty">暫無結果</string>
+    <string name="remote_search_failed">搜尋失敗：%1$s</string>
 </resources>

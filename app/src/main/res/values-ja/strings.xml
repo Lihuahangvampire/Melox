@@ -567,4 +567,10 @@
     <string name="welcome_continue">続ける</string>
     <string name="lyrics_advance">次の行を早めに表示</string>
     <string name="lyrics_advance_summary">文字単位のタイミングがある歌詞では、次の行を最大 2 秒早く表示します。各文字のアニメーションは元のタイミングのままです（複数の歌い手がいる歌詞は対象外）。</string>
+    <string name="remote_search_title">オンライン検索</string>
+    <string name="remote_search_hint">オンライン楽曲を検索</string>
+    <string name="remote_search_action">検索</string>
+    <string name="remote_search_loading">検索中…</string>
+    <string name="remote_search_empty">結果がありません</string>
+    <string name="remote_search_failed">検索失敗：%1$s</string>
 </resources>
