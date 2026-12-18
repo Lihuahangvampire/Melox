@@ -590,4 +590,10 @@
     <string name="remote_script_pending">音源加载中…</string>
     <string name="remote_script_failed">加载失败：%1$s</string>
     <string name="remote_script_sources">音源：%1$s</string>
+    <string name="remote_search_title">在线搜索</string>
+    <string name="remote_search_hint">搜索在线歌曲</string>
+    <string name="remote_search_action">搜索</string>
+    <string name="remote_search_loading">搜索中…</string>
+    <string name="remote_search_empty">暂无结果</string>
+    <string name="remote_search_failed">搜索失败：%1$s</string>
 </resources>

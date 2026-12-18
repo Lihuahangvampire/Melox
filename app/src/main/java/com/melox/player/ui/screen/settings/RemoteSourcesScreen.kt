@@ -3,6 +3,7 @@ package com.melox.player.ui.screen.settings
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
+import androidx.annotation.StringRes
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -31,7 +32,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.melox.player.R
+import com.melox.player.source.RemoteTrack
 import com.melox.player.source.js.ScriptRuntimeState
+import com.melox.player.source.js.ScriptSearchStatus
+import com.melox.player.source.js.ScriptSourceMeta
 import com.melox.player.source.store.ImportedScript
 import com.melox.player.source.store.RemoteSourceEntry
 import com.melox.player.ui.component.Icon
@@ -64,6 +68,10 @@ fun RemoteSourcesScreen(
     entries: List<RemoteSourceEntry>,
     scripts: List<ImportedScript>,
     scriptStates: Map<String, ScriptRuntimeState>,
+    searchAnchor: Pair<String, ScriptSourceMeta>?,
+    searchQuery: String,
+    searchResults: List<RemoteTrack>,
+    searchStatus: ScriptSearchStatus,
     bottomContentPadding: Dp,
     onBack: () -> Unit,
     onPlayEntry: (RemoteSourceEntry) -> Unit,
@@ -72,6 +80,9 @@ fun RemoteSourcesScreen(
     onAddEntry: (title: String, artist: String?, album: String?, url: String, artwork: String?) -> Unit,
     onImportScript: (Uri, fallbackName: String) -> Unit,
     onRemoveScript: (String) -> Unit,
+    onQueryChange: (String) -> Unit,
+    onSearch: () -> Unit,
+    onPlayResult: (RemoteTrack) -> Unit,
 ) {
     val context = LocalContext.current
     val scrollBehavior = MiuixScrollBehavior()
@@ -143,6 +154,27 @@ fun RemoteSourcesScreen(
                             onRemove = { onRemoveScript(script.scriptId) },
                         )
                     }
+                }
+            }
+            if (searchAnchor != null) {
+                item(key = "search_title") {
+                    Text(
+                        text = stringResource(R.string.remote_search_title),
+                        style = MiuixTheme.textStyles.footnote1,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        modifier = Modifier.padding(start = 30.dp, top = 16.dp, bottom = 4.dp),
+                    )
+                }
+                item(key = "search_card") {
+                    ScriptSearchPanel(
+                        anchor = searchAnchor,
+                        searchQuery = searchQuery,
+                        results = searchResults,
+                        status = searchStatus,
+                        onQueryChange = onQueryChange,
+                        onSearch = onSearch,
+                        onPlayResult = onPlayResult,
+                    )
                 }
             }
             item(key = "entries_title") {
@@ -250,6 +282,106 @@ private fun ScriptRow(
             )
         }
     }
+}
+
+@Composable
+private fun ScriptSearchPanel(
+    anchor: Pair<String, ScriptSourceMeta>,
+    searchQuery: String,
+    results: List<RemoteTrack>,
+    status: ScriptSearchStatus,
+    onQueryChange: (String) -> Unit,
+    onSearch: () -> Unit,
+    onPlayResult: (RemoteTrack) -> Unit,
+) {
+    val queryState = rememberTextFieldState(searchQuery)
+    PageCard(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            GlassTextField(
+                state = queryState,
+                modifier = Modifier.weight(1f),
+                label = stringResource(R.string.remote_search_hint),
+                useLabelAsPlaceholder = true,
+                lineLimits = TextFieldLineLimits.SingleLine,
+            )
+            IconButton(
+                onClick = {
+                    onQueryChange(queryState.text.toString())
+                    onSearch()
+                },
+                glassEnabled = false,
+            ) {
+                Icon(
+                    imageVector = MiuixIcons.Symbol.Search.toImageVector(),
+                    contentDescription = stringResource(R.string.remote_search_action),
+                )
+            }
+        }
+        when (status) {
+            ScriptSearchStatus.Loading -> PanelHint(R.string.remote_search_loading)
+            is ScriptSearchStatus.Failed -> PanelHint(R.string.remote_search_failed, status.message)
+            ScriptSearchStatus.Ready -> {
+                if (results.isEmpty()) {
+                    PanelHint(R.string.remote_search_empty)
+                } else {
+                    results.forEach { track ->
+                        SearchResultRow(track = track, onPlay = { onPlayResult(track) })
+                    }
+                }
+            }
+            ScriptSearchStatus.Idle -> Unit
+        }
+    }
+}
+
+@Composable
+private fun SearchResultRow(track: RemoteTrack, onPlay: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onPlay)
+            .padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = track.title,
+                style = MiuixTheme.textStyles.body1,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            val subtitle = listOfNotNull(track.artist, track.album)
+                .filter { !it.isNullOrBlank() }
+                .joinToString(" · ")
+            if (subtitle.isNotBlank()) {
+                Text(
+                    text = subtitle,
+                    style = MiuixTheme.textStyles.footnote1,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PanelHint(@StringRes res: Int, arg: String? = null) {
+    Text(
+        text = if (arg != null) stringResource(res, arg) else stringResource(res),
+        style = MiuixTheme.textStyles.footnote1,
+        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+        modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+    )
 }
 
 @Composable

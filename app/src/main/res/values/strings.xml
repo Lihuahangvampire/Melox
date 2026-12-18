@@ -611,4 +611,10 @@
     <string name="remote_script_pending">Loading source…</string>
     <string name="remote_script_failed">Failed to load: %1$s</string>
     <string name="remote_script_sources">Sources: %1$s</string>
+    <string name="remote_search_title">Search online</string>
+    <string name="remote_search_hint">Search online songs</string>
+    <string name="remote_search_action">Search</string>
+    <string name="remote_search_loading">Searching…</string>
+    <string name="remote_search_empty">No results</string>
+    <string name="remote_search_failed">Search failed: %1$s</string>
 </resources>

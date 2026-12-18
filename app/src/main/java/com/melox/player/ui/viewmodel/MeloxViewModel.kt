@@ -72,8 +72,12 @@ import com.melox.player.model.withoutPosition
 import com.melox.player.model.PlaybackMetadataProjection
 import com.melox.player.playback.PlaybackController
 import com.melox.player.source.RemoteTrack
+import com.melox.player.source.SourceKind
 import com.melox.player.source.js.ScriptRuntime
 import com.melox.player.source.js.ScriptRuntimeState
+import com.melox.player.source.js.ScriptSearchStatus
+import com.melox.player.source.js.ScriptSourceMeta
+import com.melox.player.source.js.isSearchable
 import com.melox.player.source.store.ImportedScript
 import com.melox.player.source.store.RemoteSourceEntry
 import com.melox.player.source.store.RemoteSourceStore
@@ -179,6 +183,17 @@ class MeloxViewModel(application: Application) : AndroidViewModel(application) {
     private val scriptRuntimes = mutableMapOf<String, ScriptRuntime>()
     private val mutableScriptStates = MutableStateFlow<Map<String, ScriptRuntimeState>>(emptyMap())
     val scriptStates: StateFlow<Map<String, ScriptRuntimeState>> = mutableScriptStates.asStateFlow()
+
+    // JS source search panel state.
+    private val mutableScriptQuery = MutableStateFlow("")
+    val scriptQuery: StateFlow<String> = mutableScriptQuery.asStateFlow()
+    private val mutableSearchResults = MutableStateFlow<List<RemoteTrack>>(emptyList())
+    val searchResults: StateFlow<List<RemoteTrack>> = mutableSearchResults.asStateFlow()
+    private val mutableSearchStatus = MutableStateFlow<ScriptSearchStatus>(ScriptSearchStatus.Idle)
+    val searchStatus: StateFlow<ScriptSearchStatus> = mutableSearchStatus.asStateFlow()
+    /** First loaded script + source that exposes a search action, if any. */
+    private val mutableSearchAnchor = MutableStateFlow<Pair<String, ScriptSourceMeta>?>(null)
+    val searchAnchor: StateFlow<Pair<String, ScriptSourceMeta>?> = mutableSearchAnchor.asStateFlow()
     private val initialSettings = runBlocking { startupSettings.await() }
     val customBackground = CustomBackgroundRepository(application)
         .observeImages(
@@ -476,6 +491,16 @@ class MeloxViewModel(application: Application) : AndroidViewModel(application) {
                             }
                         }
                 }
+            }
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            scriptStates.collect { states ->
+                val anchor = states.entries.firstNotNullOfOrNull { (id, state) ->
+                    (state as? ScriptRuntimeState.Loaded)?.sources
+                        ?.firstOrNull { it.isSearchable() }
+                        ?.let { id to it }
+                }
+                mutableSearchAnchor.value = anchor
             }
         }
         viewModelScope.launch {
@@ -1478,6 +1503,114 @@ class MeloxViewModel(application: Application) : AndroidViewModel(application) {
     fun removeScript(scriptId: String) {
         viewModelScope.launch(Dispatchers.IO) {
             remoteSourceStore.removeScript(scriptId)
+        }
+    }
+
+    fun setScriptQuery(query: String) {
+        mutableScriptQuery.value = query
+    }
+
+    /** Runs the active searchable script/source for the current query. */
+    fun runScriptSearch() {
+        val (scriptId, source) = mutableSearchAnchor.value ?: return
+        val keyword = mutableScriptQuery.value.trim()
+        if (keyword.isBlank()) {
+            clearSearchResults()
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            mutableSearchStatus.value = ScriptSearchStatus.Loading
+            val runtime = scriptRuntimes[scriptId]
+            if (runtime == null) {
+                mutableSearchStatus.value = ScriptSearchStatus.Failed("脚本未就绪")
+                return@launch
+            }
+            val info = mapOf("keyword" to keyword, "page" to 1, "pagesize" to 30)
+            val result = runCatching {
+                runCatching { runtime.requestAction(source.sourceId, "musicSearch", info) }
+                    .getOrElse { runtime.requestAction(source.sourceId, "search", info) }
+            }
+            result.onSuccess { raw ->
+                Log.d("MeloxViewModel", "JS search raw (${raw?.let { it::class.java.simpleName }}): $raw")
+                mutableSearchResults.value = parseSearchResults(scriptId, source, raw)
+                mutableSearchStatus.value = ScriptSearchStatus.Ready
+            }.onFailure { err ->
+                Log.w("MeloxViewModel", "JS search failed", err)
+                mutableSearchResults.value = emptyList()
+                mutableSearchStatus.value = ScriptSearchStatus.Failed(friendlyJsError(err))
+            }
+        }
+    }
+
+    /** Resolves a playable stream URL through the script's `musicUrl` action, then queues it. */
+    fun playSearchResult(track: RemoteTrack) {
+        val scriptId = track.scriptId ?: return
+        val sourceId = track.jsSourceId ?: return
+        val musicInfo = track.jsMusicInfo ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            val runtime = scriptRuntimes[scriptId]
+            if (runtime == null) {
+                mutableSearchStatus.value = ScriptSearchStatus.Failed("脚本未就绪")
+                return@launch
+            }
+            runCatching {
+                runtime.resolveMusicUrl(sourceId, "musicUrl", track.jsQuality ?: "128k", musicInfo)
+            }.onSuccess { url ->
+                val resolved = track.copy(streamUrl = url, sourceKind = SourceKind.DIRECT_URL)
+                playbackController.playRemoteTracks(listOf(resolved), 0)
+            }.onFailure { err ->
+                mutableSearchStatus.value = ScriptSearchStatus.Failed(friendlyJsError(err))
+            }
+        }
+    }
+
+    /** Strips the QuickJS wrapper prefix and stack trace, keeping only the reported reason. */
+    private fun friendlyJsError(err: Throwable): String {
+        val raw = err.message?.lineSequence()?.firstOrNull().orEmpty()
+        return raw.removePrefix("UnhandledPromiseRejectionException:").trim()
+            .ifBlank { "操作失败" }
+    }
+
+    fun clearSearchResults() {
+        mutableScriptQuery.value = ""
+        mutableSearchResults.value = emptyList()
+        mutableSearchStatus.value = ScriptSearchStatus.Idle
+    }
+
+    private fun parseSearchResults(
+        scriptId: String,
+        source: ScriptSourceMeta,
+        raw: Any?,
+    ): List<RemoteTrack> {
+        val list = when (raw) {
+            is Map<*, *> -> raw["list"] as? List<*>
+            is List<*> -> raw
+            else -> null
+        } ?: return emptyList()
+        return list.mapNotNull { item ->
+            val map = item as? Map<*, *> ?: return@mapNotNull null
+            val name = map["name"] as? String ?: return@mapNotNull null
+            val id = (map["id"] ?: map["songmid"] ?: map["hash"] ?: map["rid"])?.toString().orEmpty()
+            val singer = map["singer"] as? String
+            val album = map["albumName"] as? String ?: map["album"] as? String
+            val duration = (map["duration"] as? Number)?.toLong() ?: 0L
+            val pic = (map["pic"] as? String ?: map["cover"] as? String)?.ifBlank { null }
+            val musicInfo = map.entries.associate { (k, v) -> k.toString() to v }
+            RemoteTrack(
+                sourceId = source.sourceId,
+                remoteKey = id.ifBlank { name },
+                title = name,
+                artist = singer,
+                album = album,
+                durationMs = if (duration > 1000) duration else duration * 1000,
+                streamUrl = "",
+                artworkUrl = pic,
+                sourceKind = SourceKind.JS_SCRIPT,
+                scriptId = scriptId,
+                jsSourceId = source.sourceId,
+                jsMusicInfo = musicInfo,
+                jsQuality = "128k",
+            )
         }
     }
 

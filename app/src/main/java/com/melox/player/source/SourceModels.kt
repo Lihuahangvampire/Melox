@@ -34,6 +34,14 @@ data class RemoteTrack(
     val lyricText: String? = null,
     val sourceKind: SourceKind = SourceKind.DIRECT_URL,
     val headers: Map<String, String> = emptyMap(),
+    /** Runtime that owns the JS source that produced this track (null for direct/local entries). */
+    val scriptId: String? = null,
+    /** Platform identifier reported by the script, e.g. `qsvip`. */
+    val jsSourceId: String? = null,
+    /** Raw song descriptor handed back to the `musicUrl` action. */
+    val jsMusicInfo: Map<String, Any?>? = null,
+    /** Requested quality label forwarded to the script. */
+    val jsQuality: String? = null,
 ) {
     val mediaId: String get() = "$sourceId:$remoteKey"
 }

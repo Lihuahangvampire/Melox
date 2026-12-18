@@ -32,3 +32,22 @@ sealed interface ScriptRuntimeState {
     /** Engine failed to load or evaluate the script. */
     data class Failed(val message: String) : ScriptRuntimeState
 }
+
+/** Whether a script source exposes a search action (`musicSearch` / `search`). */
+fun ScriptSourceMeta.isSearchable(): Boolean =
+    actions.contains("musicSearch") || actions.contains("search")
+
+/** UI state for the JS source search panel. */
+sealed interface ScriptSearchStatus {
+    /** No query issued yet. */
+    data object Idle : ScriptSearchStatus
+
+    /** Awaiting the script's search handler. */
+    data object Loading : ScriptSearchStatus
+
+    /** Search completed with the visible result list. */
+    data object Ready : ScriptSearchStatus
+
+    /** Search failed; [message] is the reported reason. */
+    data class Failed(val message: String) : ScriptSearchStatus
+}

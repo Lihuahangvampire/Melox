@@ -2370,10 +2370,18 @@ fun MeloxApp(
                                                         val remoteEntries by viewModel.remoteEntries.collectAsStateWithLifecycle()
                                                         val remoteScripts by viewModel.importedScripts.collectAsStateWithLifecycle()
                                                         val remoteScriptStates by viewModel.scriptStates.collectAsStateWithLifecycle()
+                                                        val searchAnchor by viewModel.searchAnchor.collectAsStateWithLifecycle()
+                                                        val searchQuery by viewModel.scriptQuery.collectAsStateWithLifecycle()
+                                                        val searchResults by viewModel.searchResults.collectAsStateWithLifecycle()
+                                                        val searchStatus by viewModel.searchStatus.collectAsStateWithLifecycle()
                                                         RemoteSourcesScreen(
                                                             entries = remoteEntries,
                                                             scripts = remoteScripts,
                                                             scriptStates = remoteScriptStates,
+                                                            searchAnchor = searchAnchor,
+                                                            searchQuery = searchQuery,
+                                                            searchResults = searchResults,
+                                                            searchStatus = searchStatus,
                                                             bottomContentPadding = routeBottomPadding,
                                                             onBack = navigateBack,
                                                             onPlayEntry = viewModel::playRemoteEntry,
@@ -2382,6 +2390,9 @@ fun MeloxApp(
                                                             onAddEntry = viewModel::addRemoteEntry,
                                                             onImportScript = viewModel::importScript,
                                                             onRemoveScript = viewModel::removeScript,
+                                                            onQueryChange = viewModel::setScriptQuery,
+                                                            onSearch = viewModel::runScriptSearch,
+                                                            onPlayResult = viewModel::playSearchResult,
                                                         )
                                                     }
 

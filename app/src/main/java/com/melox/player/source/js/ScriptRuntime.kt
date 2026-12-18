@@ -107,6 +107,32 @@ class ScriptRuntime {
     private fun installBridge(c: QuickJSContext) {
         val global = c.getGlobalObject()
 
+        // Route the bundled QuickJS console to logcat. The built-in console.stdout throws
+        // unless a platform console is attached, so this must be set before scripts run.
+        c.setConsole(object : QuickJSContext.Console {
+            override fun log(info: String) { Log.d(TAG, "[js] $info") }
+            override fun info(info: String) { Log.i(TAG, "[js] $info") }
+            override fun warn(info: String) { Log.w(TAG, "[js] $info") }
+            override fun error(info: String) { Log.e(TAG, "[js] $info") }
+        })
+
+        // Defensive Promise.allSettled polyfill (ES2020) in case the bundled QuickJS omits it.
+        c.evaluate(
+            """
+            if (typeof Promise.allSettled !== 'function') {
+              Promise.allSettled = function (arr) {
+                return Promise.all(arr.map(function (p) {
+                  return Promise.resolve(p).then(
+                    function (v) { return { status: 'fulfilled', value: v } },
+                    function (r) { return { status: 'rejected', reason: r } }
+                  )
+                }))
+              }
+            }
+            """.trimIndent(),
+            "polyfill.js",
+        )
+
         val eventNames = c.createNewJSObject().apply {
             setProperty("request", EVENT_REQUEST)
             setProperty("inited", EVENT_INITED)
@@ -135,19 +161,28 @@ class ScriptRuntime {
             val url = args.firstOrNull() as? String ?: return@JSCallFunction null
             val options = args.getOrNull(1) as? JSObject
             val callback = args.getOrNull(2) as? JSFunction
-            val result = runCatching { httpExchange(url, options) }.getOrNull()
+            val outcome = runCatching { httpExchange(url, options) }
+            val result = outcome.getOrNull()
+            if (outcome.exceptionOrNull() != null) {
+                Log.w(TAG, "JS HTTP failed: $url", outcome.exceptionOrNull())
+            }
 
             val response = c.createNewJSObject()
             response.setProperty("statusCode", result?.first ?: 0)
             response.setProperty("body", result?.second.orEmpty())
+            response.setProperty("headers", c.createNewJSObject())
             val bodyText = result?.second.orEmpty()
             // Error slot: null on success, a plain object carrying the failure reason otherwise.
             val err: Any? = if (result == null) {
-                c.createNewJSObject().apply { setProperty("message", "HTTP request failed") }
+                val reason = outcome.exceptionOrNull()?.let {
+                    "${it::class.java.simpleName}: ${it.message}"
+                } ?: "HTTP request failed"
+                c.createNewJSObject().apply { setProperty("message", reason) }
             } else {
                 null
             }
             callback?.call(err, response, bodyText)
+            Log.d(TAG, "JS HTTP ${result?.first ?: 0} ${url}")
             response.release()
             (err as? JSObject)?.release()
             null
@@ -311,28 +346,52 @@ class ScriptRuntime {
         else -> value.toString()
     }
 
-    private fun httpExchange(url: String, options: JSObject?): Pair<Int, String> {
-        val connection = URL(url).openConnection() as HttpURLConnection
-        connection.requestMethod = options?.getString("method")?.takeIf { it.isNotBlank() } ?: "GET"
-        connection.connectTimeout = DEFAULT_TIMEOUT
-        connection.readTimeout = DEFAULT_TIMEOUT
+    private fun httpExchange(startUrl: String, options: JSObject?): Pair<Int, String> {
+        val method = options?.getString("method")?.takeIf { it.isNotBlank() } ?: "GET"
+        val headers = options?.getJSObject("headers")?.toMap()
+            ?.mapValues { it.value?.toString().orEmpty() }
+            .orEmpty()
+        val bodyValue = options?.getProperty("body")
+        val bodyText = when (bodyValue) {
+            is String -> bodyValue
+            is JSObject -> bodyValue.stringify()
+            is JSArray -> bodyValue.stringify()
+            null -> null
+            else -> bodyValue.toString()
+        }
 
-        options?.getJSObject("headers")?.toMap()?.forEach { (header, headerValue) ->
-            if (headerValue != null) {
-                connection.setRequestProperty(header, headerValue.toString())
+        var url = startUrl
+        var status = 0
+        var text = ""
+        // Follow redirects manually: HttpURLConnection does not follow cross-scheme
+        // (http<->https) redirects by default, which several third-party sources rely on.
+        repeat(4) { hop ->
+            val connection = URL(url).openConnection() as HttpURLConnection
+            connection.instanceFollowRedirects = false
+            connection.requestMethod = method
+            connection.connectTimeout = DEFAULT_TIMEOUT
+            connection.readTimeout = DEFAULT_TIMEOUT
+            headers.forEach { (key, value) -> if (value.isNotBlank()) connection.setRequestProperty(key, value) }
+            if (hop == 0 && !bodyText.isNullOrBlank()) {
+                connection.doOutput = true
+                connection.outputStream.use { it.write(bodyText.toByteArray(Charsets.UTF_8)) }
+            }
+            status = connection.responseCode
+            text = if (status in 200..399) {
+                connection.inputStream?.use { it.readBytes().toString(Charsets.UTF_8) }.orEmpty()
+            } else {
+                connection.errorStream?.use { it.readBytes().toString(Charsets.UTF_8) }.orEmpty()
+            }
+            if (status in 301..303 || status == 307) {
+                val location = connection.getHeaderField("Location")
+                connection.disconnect()
+                if (location.isNullOrBlank()) return status to text
+                url = URL(URL(url), location).toString()
+            } else {
+                connection.disconnect()
+                return status to text
             }
         }
-
-        val body = options?.getString("body")
-        if (!body.isNullOrBlank()) {
-            connection.doOutput = true
-            connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
-        }
-
-        val status = connection.responseCode
-        val stream = if (status in 200..399) connection.inputStream else connection.errorStream
-        val text = stream?.use { it.readBytes().toString(Charsets.UTF_8) }.orEmpty()
-        connection.disconnect()
         return status to text
     }
 

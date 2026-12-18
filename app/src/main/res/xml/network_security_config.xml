@@ -1,23 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
     <!--
-      Remote audio sources (third-party JS scripts) may resolve plaintext fallback links.
-      Cleartext is permitted for base-163/kugou/kuwo/migu/qs hosts; all other traffic stays HTTPS.
+      User-imported third-party JS sources resolve arbitrary plaintext fallback hosts
+      (and the manifest exposes no fixed allowlist that could cover them). Cleartext is
+      permitted for the whole app; TLS still validates against the system CA store.
     -->
-    <domain-config cleartextTrafficPermitted="true">
-        <domain includeSubdomains="true">music.163.com</domain>
-        <domain includeSubdomains="true">m10.music.126.net</domain>
-        <domain includeSubdomains="true">m8.music.126.net</domain>
-        <domain includeSubdomains="true">www.kuwo.cn</domain>
-        <domain includeSubdomains="true">tx1.kugou.com</domain>
-        <domain includeSubdomains="true">www.kugou.com</domain>
-        <domain includeSubdomains="true">yy.kugou.com</domain>
-        <domain includeSubdomains="true">mob.kugou.com</domain>
-        <domain includeSubdomains="true">www.migu.cn</domain>
-        <domain includeSubdomains="true">music.qq.com</domain>
-        <domain includeSubdomains="true">dl.stream.qqmusic.qq.com</domain>
-        <domain includeSubdomains="true">stream.qqmusic.qq.com</domain>
-        <domain includeSubdomains="true">aweme.snssdk.com</domain>
-        <domain includeSubdomains="true">sf6-cdn-tos.douyinstatic.com</domain>
-    </domain-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
 </network-security-config>
