@@ -2,6 +2,7 @@ package com.melox.player.source.js
 
 import android.util.Log
 import com.whl.quickjs.android.QuickJSLoader
+import com.whl.quickjs.wrapper.JSArray
 import com.whl.quickjs.wrapper.JSCallFunction
 import com.whl.quickjs.wrapper.JSFunction
 import com.whl.quickjs.wrapper.JSObject
@@ -58,36 +59,49 @@ class ScriptRuntime {
     }
 
     /**
-     * Invokes the script's `request` event handler and waits for its async Promise to settle,
-     * returning the resolved playable URL.
+     * Invokes the script's `request` event handler for [action] and waits for its async Promise
+     * to settle, returning the resolved value mapped to plain Kotlin types (String / Number /
+     * Boolean / Map / List / null).
      *
      * @param sourceId Platform identifier reported by the script (e.g. `tx`, `wy`).
-     * @param action Request action, e.g. `musicUrl`.
-     * @param quality Quality level, mapped to `info.type` (e.g. `320k`).
-     * @param musicInfo Script-side song descriptor (identifiers, name, singer, etc.).
+     * @param action Request action, e.g. `musicUrl`, `search`, `pic`, `lyric`.
+     * @param info Handler payload mapped to the `info` argument of the event.
      */
-    suspend fun resolveMusicUrl(
+    suspend fun requestAction(
         sourceId: String,
         action: String,
-        quality: String,
-        musicInfo: Map<String, Any?>,
-    ): String = withContext(engineDispatcher) {
+        info: Map<String, Any?>,
+    ): Any? = withContext(engineDispatcher) {
         val c = context ?: throw IllegalStateException("JS runtime has been released")
         val handler = listeners[EVENT_REQUEST]
             ?: throw IllegalStateException("Source script did not register a request handler")
 
-        val musicInfoObj = buildJsObject(c, musicInfo)
-        val infoObj = c.createNewJSObject()
-        infoObj.setProperty("type", quality)
-        infoObj.setProperty("musicInfo", musicInfoObj)
-
+        val infoObj = buildJsObject(c, info)
         val arg = c.createNewJSObject()
         arg.setProperty("source", sourceId)
         arg.setProperty("action", action)
         arg.setProperty("info", infoObj)
 
         val result = handler.call(arg)
-        resolveSettledValue(result)
+        awaitSettled(result)
+    }
+
+    /**
+     * Resolves a playable URL by invoking the `musicUrl` request action with the given quality
+     * and song descriptor. The handler may return a plain URL string or a `{url, ...}` object.
+     */
+    suspend fun resolveMusicUrl(
+        sourceId: String,
+        action: String,
+        quality: String,
+        musicInfo: Map<String, Any?>,
+    ): String {
+        val info = buildMap<String, Any?> {
+            put("type", quality)
+            put("musicInfo", musicInfo)
+        }
+        val result = requestAction(sourceId, action, info)
+        return extractUrl(result)
     }
 
     private fun installBridge(c: QuickJSContext) {
@@ -234,14 +248,14 @@ class ScriptRuntime {
 
     /**
      * If [result] is a Promise, registers fulfillment/rejection callbacks and drains pending
-     * jobs (done by the native wrapper) until the Promise settles. Plain values are returned
-     * as-is.
+     * jobs (done by the native wrapper) until the Promise settles. Plain values are mapped
+     * straight through.
      */
-    private fun resolveSettledValue(result: Any?): String {
+    private fun awaitSettled(result: Any?): Any? {
         val promise = result as? JSObject
         val then = promise?.getJSFunction("then")
         if (promise == null || then == null) {
-            return extractUrl(result)
+            return mapJsValue(result)
         }
 
         var settled: Any? = null
@@ -263,16 +277,29 @@ class ScriptRuntime {
         if (rejectedMessage != null) {
             throw IllegalStateException(rejectedMessage)
         }
-        return extractUrl(settled)
+        return mapJsValue(settled)
+    }
+
+    /** Deeply converts a JS-side value into plain Kotlin types and releases JS wrappers. */
+    private fun mapJsValue(value: Any?): Any? = when (value) {
+        null, is String, is Int, is Long, is Boolean, is Double, is ByteArray -> value
+        is JSArray -> {
+            val list = value.toArray()
+            value.release()
+            list
+        }
+        is JSObject -> {
+            val map = value.toMap()
+            value.release()
+            map
+        }
+        else -> value.toString()
     }
 
     private fun extractUrl(value: Any?): String = when (value) {
         is String -> value
-        is JSObject -> {
-            val url = value.getString("url")
-            value.release()
-            url ?: throw IllegalStateException("Source returned an object without a playable url")
-        }
+        is Map<*, *> -> value["url"] as? String
+            ?: throw IllegalStateException("Source returned an object without a playable url")
         null -> throw IllegalStateException("Source returned an empty result")
         else -> value.toString()
     }
