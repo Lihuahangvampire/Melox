@@ -170,7 +170,11 @@ class ScriptRuntime {
             val response = c.createNewJSObject()
             response.setProperty("statusCode", result?.first ?: 0)
             response.setProperty("body", result?.second.orEmpty())
-            response.setProperty("headers", c.createNewJSObject())
+            val headersObj = c.createNewJSObject()
+            result?.third?.forEach { (key, value) ->
+                headersObj.setProperty(key, value)
+            }
+            response.setProperty("headers", headersObj)
             val bodyText = result?.second.orEmpty()
             // Error slot: null on success, a plain object carrying the failure reason otherwise.
             val err: Any? = if (result == null) {
@@ -346,7 +350,7 @@ class ScriptRuntime {
         else -> value.toString()
     }
 
-    private fun httpExchange(startUrl: String, options: JSObject?): Pair<Int, String> {
+    private fun httpExchange(startUrl: String, options: JSObject?): Triple<Int, String, Map<String, String>> {
         val method = options?.getString("method")?.takeIf { it.isNotBlank() } ?: "GET"
         val headers = options?.getJSObject("headers")?.toMap()
             ?.mapValues { it.value?.toString().orEmpty() }
@@ -363,6 +367,9 @@ class ScriptRuntime {
         var url = startUrl
         var status = 0
         var text = ""
+        var responseHeaders: Map<String, String> = emptyMap()
+        // Whether the script supplied its own User-Agent (case-insensitive match).
+        val hasUserAgent = headers.keys.any { it.equals("User-Agent", ignoreCase = true) }
         // Follow redirects manually: HttpURLConnection does not follow cross-scheme
         // (http<->https) redirects by default, which several third-party sources rely on.
         repeat(4) { hop ->
@@ -372,6 +379,7 @@ class ScriptRuntime {
             connection.connectTimeout = DEFAULT_TIMEOUT
             connection.readTimeout = DEFAULT_TIMEOUT
             headers.forEach { (key, value) -> if (value.isNotBlank()) connection.setRequestProperty(key, value) }
+            if (!hasUserAgent) connection.setRequestProperty("User-Agent", DEFAULT_USER_AGENT)
             if (hop == 0 && !bodyText.isNullOrBlank()) {
                 connection.doOutput = true
                 connection.outputStream.use { it.write(bodyText.toByteArray(Charsets.UTF_8)) }
@@ -382,17 +390,20 @@ class ScriptRuntime {
             } else {
                 connection.errorStream?.use { it.readBytes().toString(Charsets.UTF_8) }.orEmpty()
             }
-            if (status in 301..303 || status == 307) {
+            responseHeaders = connection.headerFields.mapNotNull { (key, values) ->
+                if (key.isNullOrBlank()) null else key to values.joinToString(", ")
+            }.toMap()
+            if (status in 301..303 || status == 307 || status == 308) {
                 val location = connection.getHeaderField("Location")
                 connection.disconnect()
-                if (location.isNullOrBlank()) return status to text
+                if (location.isNullOrBlank()) return Triple(status, text, responseHeaders)
                 url = URL(URL(url), location).toString()
             } else {
                 connection.disconnect()
-                return status to text
+                return Triple(status, text, responseHeaders)
             }
         }
-        return status to text
+        return Triple(status, text, responseHeaders)
     }
 
     private fun md5Hex(input: String): String {
@@ -419,6 +430,8 @@ class ScriptRuntime {
         private const val DEFAULT_TIMEOUT = 8000
         private const val EVENT_REQUEST = "request"
         private const val EVENT_INITED = "inited"
+        private const val DEFAULT_USER_AGENT =
+            "Mozilla/5.0 (Linux; Android 16) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36"
 
         @Volatile
         private var loaderInitialized = false

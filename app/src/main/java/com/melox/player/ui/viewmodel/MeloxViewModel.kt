@@ -81,6 +81,7 @@ import com.melox.player.source.js.isSearchable
 import com.melox.player.source.store.ImportedScript
 import com.melox.player.source.store.RemoteSourceEntry
 import com.melox.player.source.store.RemoteSourceStore
+import com.melox.player.source.builtin.BuiltinAggregator
 import com.melox.player.ui.locale.currentAppLanguage
 import com.melox.player.ui.locale.setAppLanguage
 import kotlinx.coroutines.CancellationException
@@ -1510,9 +1511,8 @@ class MeloxViewModel(application: Application) : AndroidViewModel(application) {
         mutableScriptQuery.value = query
     }
 
-    /** Runs the active searchable script/source for the current query. */
+    /** Runs the active searchable script/source, falling back to the built-in aggregator. */
     fun runScriptSearch() {
-        val (scriptId, source) = mutableSearchAnchor.value ?: return
         val keyword = mutableScriptQuery.value.trim()
         if (keyword.isBlank()) {
             clearSearchResults()
@@ -1520,30 +1520,49 @@ class MeloxViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch(Dispatchers.IO) {
             mutableSearchStatus.value = ScriptSearchStatus.Loading
-            val runtime = scriptRuntimes[scriptId]
-            if (runtime == null) {
-                mutableSearchStatus.value = ScriptSearchStatus.Failed("脚本未就绪")
-                return@launch
+            val anchor = mutableSearchAnchor.value
+            var scriptResults: List<RemoteTrack> = emptyList()
+            var scriptError: String? = null
+
+            if (anchor != null) {
+                val (scriptId, source) = anchor
+                val runtime = scriptRuntimes[scriptId]
+                if (runtime == null) {
+                    scriptError = "脚本未就绪"
+                } else {
+                    val info = mapOf("keyword" to keyword, "page" to 1, "pagesize" to 30)
+                    val result = runCatching {
+                        runCatching { runtime.requestAction(source.sourceId, "musicSearch", info) }
+                            .getOrElse { runtime.requestAction(source.sourceId, "search", info) }
+                    }
+                    result.onSuccess { raw ->
+                        Log.d("MeloxViewModel", "JS search raw (${raw?.let { it::class.java.simpleName }}): $raw")
+                        scriptResults = parseSearchResults(scriptId, source, raw)
+                    }.onFailure { err ->
+                        Log.w("MeloxViewModel", "JS search failed", err)
+                        scriptError = friendlyJsError(err)
+                    }
+                }
             }
-            val info = mapOf("keyword" to keyword, "page" to 1, "pagesize" to 30)
-            val result = runCatching {
-                runCatching { runtime.requestAction(source.sourceId, "musicSearch", info) }
-                    .getOrElse { runtime.requestAction(source.sourceId, "search", info) }
-            }
-            result.onSuccess { raw ->
-                Log.d("MeloxViewModel", "JS search raw (${raw?.let { it::class.java.simpleName }}): $raw")
-                mutableSearchResults.value = parseSearchResults(scriptId, source, raw)
+
+            val builtin = runCatching { BuiltinAggregator.search(keyword) }.getOrElse { emptyList() }
+            val merged = mergeSearchResults(scriptResults, builtin)
+            if (merged.isNotEmpty()) {
+                mutableSearchResults.value = merged
                 mutableSearchStatus.value = ScriptSearchStatus.Ready
-            }.onFailure { err ->
-                Log.w("MeloxViewModel", "JS search failed", err)
+            } else {
                 mutableSearchResults.value = emptyList()
-                mutableSearchStatus.value = ScriptSearchStatus.Failed(friendlyJsError(err))
+                mutableSearchStatus.value = ScriptSearchStatus.Failed(scriptError ?: "未找到可播放的音源")
             }
         }
     }
 
     /** Resolves a playable stream URL through the script's `musicUrl` action, then queues it. */
     fun playSearchResult(track: RemoteTrack) {
+        if (track.sourceKind == SourceKind.DIRECT_URL && track.streamUrl.isNotBlank()) {
+            playbackController.playRemoteTracks(listOf(track), 0)
+            return
+        }
         val scriptId = track.scriptId ?: return
         val sourceId = track.jsSourceId ?: return
         val musicInfo = track.jsMusicInfo ?: return
@@ -1562,6 +1581,19 @@ class MeloxViewModel(application: Application) : AndroidViewModel(application) {
                 mutableSearchStatus.value = ScriptSearchStatus.Failed(friendlyJsError(err))
             }
         }
+    }
+
+    private fun mergeSearchResults(vararg lists: List<RemoteTrack>): List<RemoteTrack> {
+        val seen = mutableSetOf<String>()
+        val out = mutableListOf<RemoteTrack>()
+        lists.forEach { list ->
+            list.forEach { track ->
+                val key = track.streamUrl.ifBlank { "${track.title}|${track.artist}" }
+                if (key.isBlank()) return@forEach
+                if (seen.add(key)) out.add(track)
+            }
+        }
+        return out
     }
 
     /** Strips the QuickJS wrapper prefix and stack trace, keeping only the reported reason. */
