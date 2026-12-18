@@ -34,6 +34,9 @@ __pycache__/
 .cxx/
 scripts/
 
+# Local test fixtures (third-party source scripts, not bundled)
+tools/
+
 # Generated packages and reports
 artifacts/
 captures/

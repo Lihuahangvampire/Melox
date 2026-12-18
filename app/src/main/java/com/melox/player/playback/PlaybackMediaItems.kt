@@ -13,6 +13,8 @@ import com.melox.player.R
 import com.melox.player.model.MusicTrack
 import com.melox.player.model.PlaybackQueueItem
 import com.melox.player.model.PlaybackMode
+import com.melox.player.source.LOCAL_SOURCE_ID
+import com.melox.player.source.RemoteTrack
 
 private const val EXTRA_TRACK_ID = "com.melox.player.TRACK_ID"
 private const val EXTRA_CONTENT_URI = "com.melox.player.CONTENT_URI"
@@ -21,6 +23,31 @@ private const val EXTRA_DATE_MODIFIED = "com.melox.player.DATE_MODIFIED"
 private const val EXTRA_FILE_SIZE = "com.melox.player.FILE_SIZE"
 private const val EXTRA_SOURCE_ORDER = "com.melox.player.SOURCE_ORDER"
 private const val EXTRA_PLAYBACK_MODE = "com.melox.player.PLAYBACK_MODE"
+private const val EXTRA_SOURCE_ID = "com.melox.player.SOURCE_ID"
+private const val EXTRA_REMOTE_KEY = "com.melox.player.REMOTE_KEY"
+private const val EXTRA_ARTWORK_URL = "com.melox.player.ARTWORK_URL"
+
+/** Builds a queue item from a remote track. */
+internal fun RemoteTrack.toPlaybackQueueItem(
+    sourceOrder: Double = 0.0,
+    playbackMode: PlaybackMode = PlaybackMode.ORDER,
+): PlaybackQueueItem =
+    PlaybackQueueItem(
+        mediaId = mediaId,
+        trackId = null,
+        contentUri = streamUrl,
+        title = title.ifBlank { "Unknown" },
+        artist = artist,
+        album = album,
+        durationMs = durationMs,
+        dateModifiedEpochSeconds = 0L,
+        fileSizeBytes = 0L,
+        sourceOrder = sourceOrder,
+        playbackMode = playbackMode,
+        sourceId = sourceId,
+        remoteKey = remoteKey,
+        artworkUrl = artworkUrl,
+    )
 
 internal fun PlaybackQueueItem.withPlaybackMode(mode: PlaybackMode): PlaybackQueueItem =
     if (mode == playbackMode) this else copy(playbackMode = mode)
@@ -155,6 +182,9 @@ internal fun PlaybackQueueItem.toMediaItem(): MediaItem {
         putLong(EXTRA_FILE_SIZE, fileSizeBytes)
         putDouble(EXTRA_SOURCE_ORDER, sourceOrder)
         putInt(EXTRA_PLAYBACK_MODE, playbackMode.ordinal)
+        putString(EXTRA_SOURCE_ID, sourceId)
+        putString(EXTRA_REMOTE_KEY, remoteKey)
+        putString(EXTRA_ARTWORK_URL, artworkUrl)
     }
     return MediaItem.Builder()
         .setMediaId(mediaId)
@@ -191,5 +221,8 @@ internal fun MediaItem.toPlaybackQueueItem(mode: PlaybackMode? = null): Playback
         ) {
             PlaybackMode.ORDER
         },
+        sourceId = extras?.getString(EXTRA_SOURCE_ID) ?: LOCAL_SOURCE_ID,
+        remoteKey = extras?.getString(EXTRA_REMOTE_KEY),
+        artworkUrl = extras?.getString(EXTRA_ARTWORK_URL),
     )
 }

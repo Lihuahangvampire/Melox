@@ -7,6 +7,7 @@ import androidx.media3.common.Player
 import com.melox.player.model.PlaybackQueueItem
 import com.melox.player.model.PlaybackSnapshot
 import com.melox.player.model.PlaybackMode
+import com.melox.player.source.LOCAL_SOURCE_ID
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.DataInputStream
@@ -23,7 +24,7 @@ import java.util.zip.CheckedOutputStream
 /** Compact, checksummed encoding for playback restoration. */
 internal object PlaybackSnapshotCodec {
     private const val MAGIC = 0x4D454C50
-    private const val VERSION = 3
+    private const val VERSION = 4
     private const val MIN_SUPPORTED_VERSION = 1
     private const val MAX_QUEUE_SIZE = 100_000
     private const val MAX_STRING_BYTES = 1_048_576
@@ -54,6 +55,9 @@ internal object PlaybackSnapshotCodec {
             output.writeLong(item.fileSizeBytes)
             output.writeDouble(item.sourceOrder)
             output.writeInt(item.playbackMode.ordinal)
+            output.writeNullableString(item.sourceId)
+            output.writeNullableString(item.remoteKey)
+            output.writeNullableString(item.artworkUrl)
         }
         output.writeInt(snapshot.currentIndex)
         output.writeLong(snapshot.positionMs)
@@ -97,6 +101,9 @@ internal object PlaybackSnapshotCodec {
                 } else {
                     PlaybackMode.ORDER
                 },
+                sourceId = if (version >= 4) input.readNullableString() ?: LOCAL_SOURCE_ID else LOCAL_SOURCE_ID,
+                remoteKey = if (version >= 4) input.readNullableString() else null,
+                artworkUrl = if (version >= 4) input.readNullableString() else null,
             )
         }
         val currentIndex = input.readInt()
@@ -249,12 +256,16 @@ internal class PlaybackSnapshotStore(context: Context) {
         }
     }
 
-    private fun canOpen(item: PlaybackQueueItem): Boolean = runCatching {
-        applicationContext.contentResolver
-            .openFileDescriptor(item.contentUri.toUri(), "r")
-            ?.use { true }
-            ?: false
-    }.getOrDefault(false)
+    private fun canOpen(item: PlaybackQueueItem): Boolean {
+        // Remote streams are resolved over the network; they have no local file descriptor to open.
+        if (item.isRemote) return true
+        return runCatching {
+            applicationContext.contentResolver
+                .openFileDescriptor(item.contentUri.toUri(), "r")
+                ?.use { true }
+                ?: false
+        }.getOrDefault(false)
+    }
 
     private companion object {
         const val FILE_NAME = "playback_snapshot.bin"

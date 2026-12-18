@@ -2,6 +2,7 @@ package com.melox.player.model
 
 import androidx.collection.MutableLongObjectMap
 import androidx.media3.common.Player
+import com.melox.player.source.LOCAL_SOURCE_ID
 
 enum class PlaybackMode {
     ORDER,
@@ -28,7 +29,12 @@ data class PlaybackQueueItem(
     val fileSizeBytes: Long,
     val sourceOrder: Double = 0.0,
     val playbackMode: PlaybackMode = PlaybackMode.ORDER,
-)
+    val sourceId: String = LOCAL_SOURCE_ID,
+    val remoteKey: String? = null,
+    val artworkUrl: String? = null,
+) {
+    val isRemote: Boolean get() = sourceId != LOCAL_SOURCE_ID
+}
 
 internal fun PlaybackQueueItem.withTrackMetadata(track: MusicTrack): PlaybackQueueItem {
     if (trackId != track.id) return this

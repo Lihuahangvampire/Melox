@@ -44,6 +44,7 @@ fun SettingsScreen(
     onOpenScanSettings: () -> Unit,
     onOpenStatistics: () -> Unit,
     onOpenListeningStatistics: () -> Unit,
+    onOpenRemoteSources: () -> Unit,
     scrollBehavior: ScrollBehavior,
     modifier: Modifier = Modifier,
     contentPadding: PaddingValues = PaddingValues(),
@@ -104,6 +105,11 @@ fun SettingsScreen(
                 ArrowPreference(
                     title = stringResource(R.string.listening_statistics_title),
                     onClick = onOpenListeningStatistics,
+                )
+                ArrowPreference(
+                    title = stringResource(R.string.remote_sources_title),
+                    summary = stringResource(R.string.remote_sources_summary),
+                    onClick = onOpenRemoteSources,
                 )
             }
         }

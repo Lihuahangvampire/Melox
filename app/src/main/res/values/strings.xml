@@ -588,4 +588,24 @@
     <string name="welcome_continue">Continue</string>
     <string name="lyrics_advance">Early line switching</string>
     <string name="lyrics_advance_summary">Show the next line of word-timed lyrics up to 2 seconds early. Word animation keeps its original timing (multi-singer lyrics are unaffected).</string>
+    <string name="remote_sources_title">Online sources</string>
+    <string name="remote_sources_summary">Remote streams and JS source scripts</string>
+    <string name="remote_section_scripts">Source scripts</string>
+    <string name="remote_section_entries">Remote tracks</string>
+    <string name="remote_import_script">Import source script (.js)</string>
+    <string name="remote_script_empty">No source scripts imported yet</string>
+    <string name="remote_entries_empty">No remote tracks yet. Add a direct link or import a source script.</string>
+    <string name="remote_add_entry">Add direct link</string>
+    <string name="remote_add_dialog_title">Add remote track</string>
+    <string name="remote_field_title">Title</string>
+    <string name="remote_field_artist">Artist (optional)</string>
+    <string name="remote_field_album">Album (optional)</string>
+    <string name="remote_field_url">Stream URL</string>
+    <string name="remote_play">Play</string>
+    <string name="remote_insert">Add to queue</string>
+    <string name="remote_remove">Remove</string>
+    <string name="remote_script_author">Author</string>
+    <string name="remote_script_version">Version</string>
+    <string name="remote_import_failed">Import failed: unsupported or empty file</string>
+    <string name="remote_script_runtime_note">Script runtime adapter is not bundled in this build</string>
 </resources>

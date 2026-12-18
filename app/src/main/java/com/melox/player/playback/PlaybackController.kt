@@ -25,6 +25,7 @@ import com.melox.player.model.PlaybackUiState
 import com.melox.player.model.PLAYBACK_SPEED_VALUES
 import com.melox.player.model.QueueInsertion
 import com.melox.player.model.SleepTimerState
+import com.melox.player.source.RemoteTrack
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CoroutineScope
@@ -217,12 +218,69 @@ class PlaybackController(context: Context) {
         }
     }
 
+    /** Replaces playback with a remote track set and starts at [startIndex]. */
+    fun playRemoteTracks(tracks: List<RemoteTrack>, startIndex: Int) {
+        if (startIndex !in tracks.indices) return
+        cancelHomeRecommendationPlayback()
+        val sourceMode = mutableState.value.playbackMode
+        val sourceItems = tracks.mapIndexed { index, track ->
+            track.toPlaybackQueueItem(
+                sourceOrder = index.toDouble(),
+                playbackMode = sourceMode,
+            )
+        }
+        withController { controller ->
+            val playbackMode = controller.currentPlaybackMode()
+            val reordered = if (playbackMode == sourceMode && playbackMode != PlaybackMode.RANDOM) {
+                ReorderedPlaybackQueue(sourceItems, startIndex)
+            } else {
+                reorderQueueForPlaybackMode(sourceItems, startIndex, playbackMode)
+            }
+            controller.setMediaItems(
+                reordered.queue.map(PlaybackQueueItem::toMediaItem),
+                reordered.currentIndex,
+                C.TIME_UNSET,
+            )
+            controller.shuffleModeEnabled = false
+            controller.repeatMode = playbackMode.toPlayerRepeatMode()
+            controller.prepare()
+            controller.play()
+        }
+    }
+
+    fun insertRemoteTracks(
+        tracks: List<RemoteTrack>,
+        position: QueueInsertion,
+        onAdded: () -> Unit,
+    ) {
+        if (tracks.isEmpty()) return
+        withController { controller ->
+            if (!controller.isCommandAvailable(Player.COMMAND_CHANGE_MEDIA_ITEMS)) return@withController
+            val queue = controller.currentPlaybackQueue()
+            val playbackMode = controller.currentPlaybackMode()
+            val currentIndex = controller.currentMediaItemIndex
+            val index = queueInsertionIndex(queue, currentIndex, position, queueInsertionAnchor)
+            val sourceOrders = queueInsertionSourceOrders(queue, index, tracks.size, playbackMode)
+            val items = tracks.mapIndexed { offset, track ->
+                track.toPlaybackQueueItem(
+                    sourceOrder = sourceOrders[offset],
+                    playbackMode = playbackMode,
+                )
+            }
+            controller.addMediaItems(index, items.map(PlaybackQueueItem::toMediaItem))
+            if (position != QueueInsertion.END) {
+                queueInsertionAnchor = queue.getOrNull(currentIndex)?.let { QueueInsertionAnchor(it, items.last()) }
+            }
+            if (queue.isEmpty()) controller.prepare()
+            onAdded()
+        }
+    }
+
     fun playHomeRecommendation(
         selectedTrack: MusicTrack,
         loadedRecommendations: List<MusicTrack>,
         allTracks: List<MusicTrack>,
     ) {
-        cancelHomeRecommendationPlayback()
         val request = homeRecommendationPlaybackRequest
         withController { controller ->
             if (request != homeRecommendationPlaybackRequest) return@withController

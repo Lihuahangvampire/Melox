@@ -220,6 +220,7 @@ import com.melox.player.ui.screen.settings.MainBackgroundScreen
 import com.melox.player.ui.screen.settings.LyricsSettingsScreen
 import com.melox.player.ui.screen.settings.LyricsInterfaceSettingsScreen
 import com.melox.player.ui.screen.settings.BlockedFoldersScreen
+import com.melox.player.ui.screen.settings.RemoteSourcesScreen
 import com.melox.player.ui.viewmodel.MeloxViewModel
 import com.melox.player.ui.viewmodel.AppUiState
 import com.melox.player.ui.theme.MeloxTheme
@@ -1587,6 +1588,9 @@ fun MeloxApp(
                             onOpenListeningStatistics = {
                                 currentRoute = AppRoute.LISTENING_STATISTICS
                             },
+                            onOpenRemoteSources = {
+                                currentRoute = AppRoute.REMOTE_SOURCES
+                            },
                             scrollBehavior = scrollBehavior,
                             contentPadding = contentPadding,
                         )
@@ -2361,6 +2365,23 @@ fun MeloxApp(
                                                             onBack = navigateBack,
                                                             onUnblock = viewModel::removeBlockedFolderPath,
                                                         )
+
+                                                    AppRoute.REMOTE_SOURCES -> {
+                                                        val remoteEntries by viewModel.remoteEntries.collectAsStateWithLifecycle()
+                                                        val remoteScripts by viewModel.importedScripts.collectAsStateWithLifecycle()
+                                                        RemoteSourcesScreen(
+                                                            entries = remoteEntries,
+                                                            scripts = remoteScripts,
+                                                            bottomContentPadding = routeBottomPadding,
+                                                            onBack = navigateBack,
+                                                            onPlayEntry = viewModel::playRemoteEntry,
+                                                            onInsertEntry = viewModel::insertRemoteEntry,
+                                                            onRemoveEntry = viewModel::removeRemoteEntry,
+                                                            onAddEntry = viewModel::addRemoteEntry,
+                                                            onImportScript = viewModel::importScript,
+                                                            onRemoveScript = viewModel::removeScript,
+                                                        )
+                                                    }
 
                                                     AppRoute.HIDDEN_SONGS ->
                                                         HiddenSongsScreen(

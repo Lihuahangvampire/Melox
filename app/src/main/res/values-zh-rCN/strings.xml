@@ -567,4 +567,24 @@
     <string name="welcome_continue">继续</string>
     <string name="lyrics_advance">提前换行</string>
     <string name="lyrics_advance_summary">逐字歌词最多提前2秒切换至下一行，逐字动画保持原时序（多主唱歌词不受影响）</string>
+    <string name="remote_sources_title">在线音源</string>
+    <string name="remote_sources_summary">网络直链与 JS 音源脚本</string>
+    <string name="remote_section_scripts">音源脚本</string>
+    <string name="remote_section_entries">网络曲目</string>
+    <string name="remote_import_script">导入音源脚本（.js）</string>
+    <string name="remote_script_empty">尚未导入音源脚本</string>
+    <string name="remote_entries_empty">暂无网络曲目，可添加直链或导入音源脚本</string>
+    <string name="remote_add_entry">添加直链</string>
+    <string name="remote_add_dialog_title">添加网络曲目</string>
+    <string name="remote_field_title">标题</string>
+    <string name="remote_field_artist">艺术家（可选）</string>
+    <string name="remote_field_album">专辑（可选）</string>
+    <string name="remote_field_url">播放链接</string>
+    <string name="remote_play">播放</string>
+    <string name="remote_insert">加入队列</string>
+    <string name="remote_remove">移除</string>
+    <string name="remote_script_author">作者</string>
+    <string name="remote_script_version">版本</string>
+    <string name="remote_import_failed">导入失败：文件无效或为空</string>
+    <string name="remote_script_runtime_note">当前版本尚未内置脚本运行引擎</string>
 </resources>

@@ -71,6 +71,10 @@ import com.melox.player.model.withTrackMetadata
 import com.melox.player.model.withoutPosition
 import com.melox.player.model.PlaybackMetadataProjection
 import com.melox.player.playback.PlaybackController
+import com.melox.player.source.RemoteTrack
+import com.melox.player.source.store.ImportedScript
+import com.melox.player.source.store.RemoteSourceEntry
+import com.melox.player.source.store.RemoteSourceStore
 import com.melox.player.ui.locale.currentAppLanguage
 import com.melox.player.ui.locale.setAppLanguage
 import kotlinx.coroutines.CancellationException
@@ -155,6 +159,20 @@ class MeloxViewModel(application: Application) : AndroidViewModel(application) {
     private var showBackupRecoveryError = meloxApplication.backupRecoveryFailed
     private val lyricsRepository = meloxApplication.lyricsRepository
     private val playbackController = PlaybackController(application)
+
+    private val remoteSourceStore = RemoteSourceStore(application)
+    val remoteEntries: StateFlow<List<RemoteSourceEntry>> = remoteSourceStore.entries
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = emptyList(),
+        )
+    val importedScripts: StateFlow<List<ImportedScript>> = remoteSourceStore.scripts
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = emptyList(),
+        )
     private val initialSettings = runBlocking { startupSettings.await() }
     val customBackground = CustomBackgroundRepository(application)
         .observeImages(
@@ -1381,6 +1399,60 @@ class MeloxViewModel(application: Application) : AndroidViewModel(application) {
     fun playExternalAudio(uri: Uri) {
         playbackController.playExternal(uri)
     }
+
+    // -------------------------------------------------------------------------
+    // Remote / online sources
+    // -------------------------------------------------------------------------
+
+    fun playRemoteEntry(entry: RemoteSourceEntry) {
+        playbackController.playRemoteTracks(listOf(entry.toRemoteTrack()), 0)
+    }
+
+    fun insertRemoteEntry(entry: RemoteSourceEntry) {
+        playbackController.insertRemoteTracks(listOf(entry.toRemoteTrack()), QueueInsertion.END) {}
+    }
+
+    fun addRemoteEntry(
+        title: String,
+        artist: String?,
+        album: String?,
+        streamUrl: String,
+        artworkUrl: String?,
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            remoteSourceStore.addEntry(title, artist, album, streamUrl, artworkUrl)
+        }
+    }
+
+    fun removeRemoteEntry(entryId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            remoteSourceStore.removeEntry(entryId)
+        }
+    }
+
+    fun importScript(uri: Uri, fallbackName: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            remoteSourceStore.importScript(uri, fallbackName)
+        }
+    }
+
+    fun removeScript(scriptId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            remoteSourceStore.removeScript(scriptId)
+        }
+    }
+
+    private fun RemoteSourceEntry.toRemoteTrack(): RemoteTrack = RemoteTrack(
+        sourceId = "direct-url",
+        remoteKey = entryId,
+        title = title,
+        artist = artist,
+        album = album,
+        durationMs = 0L,
+        streamUrl = streamUrl,
+        artworkUrl = artworkUrl,
+        sourceKind = sourceKind,
+    )
 
     fun togglePlayPause() = playbackController.togglePlayPause()
 

@@ -59,6 +59,7 @@ internal enum class AppRoute {
     BLOCKED_FOLDERS,
     HIDDEN_SONGS,
     SPONSOR,
+    REMOTE_SOURCES,
 }
 
 @Serializable
