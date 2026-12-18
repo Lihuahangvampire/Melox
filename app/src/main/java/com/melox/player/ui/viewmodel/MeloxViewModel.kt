@@ -72,6 +72,8 @@ import com.melox.player.model.withoutPosition
 import com.melox.player.model.PlaybackMetadataProjection
 import com.melox.player.playback.PlaybackController
 import com.melox.player.source.RemoteTrack
+import com.melox.player.source.js.ScriptRuntime
+import com.melox.player.source.js.ScriptRuntimeState
 import com.melox.player.source.store.ImportedScript
 import com.melox.player.source.store.RemoteSourceEntry
 import com.melox.player.source.store.RemoteSourceStore
@@ -98,6 +100,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
@@ -173,6 +176,9 @@ class MeloxViewModel(application: Application) : AndroidViewModel(application) {
             started = SharingStarted.Eagerly,
             initialValue = emptyList(),
         )
+    private val scriptRuntimes = mutableMapOf<String, ScriptRuntime>()
+    private val mutableScriptStates = MutableStateFlow<Map<String, ScriptRuntimeState>>(emptyMap())
+    val scriptStates: StateFlow<Map<String, ScriptRuntimeState>> = mutableScriptStates.asStateFlow()
     private val initialSettings = runBlocking { startupSettings.await() }
     val customBackground = CustomBackgroundRepository(application)
         .observeImages(
@@ -439,6 +445,39 @@ class MeloxViewModel(application: Application) : AndroidViewModel(application) {
         playbackController.setPlaybackSpeed(initialSettings.playbackSpeed)
         playbackController.setAutoExtendSleepTimer(initialSettings.autoExtendSleepTimer)
         playbackController.setPlaybackPauseFade(initialSettings.playbackPauseFade)
+        viewModelScope.launch(Dispatchers.IO) {
+            importedScripts.collect { scripts ->
+                val known = scripts.map { it.scriptId }.toSet()
+                scriptRuntimes.keys.filterNot { it in known }.toList().forEach { id ->
+                    scriptRuntimes.remove(id)?.close()
+                    mutableScriptStates.update { it - id }
+                }
+                scripts.forEach { script ->
+                    if (scriptRuntimes.containsKey(script.scriptId)) return@forEach
+                    mutableScriptStates.update { it + (script.scriptId to ScriptRuntimeState.Pending) }
+                    val raw = remoteSourceStore.readScriptRaw(script)
+                    if (raw.isNullOrBlank()) {
+                        mutableScriptStates.update {
+                            it + (script.scriptId to ScriptRuntimeState.Failed("脚本为空"))
+                        }
+                        return@forEach
+                    }
+                    val runtime = ScriptRuntime()
+                    scriptRuntimes[script.scriptId] = runtime
+                    runCatching { runtime.load(raw, "${script.scriptId}.js") }
+                        .onSuccess { inited ->
+                            mutableScriptStates.update {
+                                it + (script.scriptId to ScriptRuntimeState.Loaded(inited.sources))
+                            }
+                        }
+                        .onFailure { err ->
+                            mutableScriptStates.update {
+                                it + (script.scriptId to ScriptRuntimeState.Failed(err.message.orEmpty()))
+                            }
+                        }
+                }
+            }
+        }
         viewModelScope.launch {
             playlists.value = playlistRepository.load()
             playlistsLoaded.value = true
@@ -1696,6 +1735,8 @@ class MeloxViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     override fun onCleared() {
+        scriptRuntimes.values.forEach { it.close() }
+        scriptRuntimes.clear()
         playbackController.release()
         super.onCleared()
     }

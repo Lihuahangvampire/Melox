@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.melox.player.R
+import com.melox.player.source.js.ScriptRuntimeState
 import com.melox.player.source.store.ImportedScript
 import com.melox.player.source.store.RemoteSourceEntry
 import com.melox.player.ui.component.Icon
@@ -62,6 +63,7 @@ import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 fun RemoteSourcesScreen(
     entries: List<RemoteSourceEntry>,
     scripts: List<ImportedScript>,
+    scriptStates: Map<String, ScriptRuntimeState>,
     bottomContentPadding: Dp,
     onBack: () -> Unit,
     onPlayEntry: (RemoteSourceEntry) -> Unit,
@@ -135,7 +137,11 @@ fun RemoteSourcesScreen(
                         )
                     }
                     scripts.forEach { script ->
-                        ScriptRow(script = script, onRemove = { onRemoveScript(script.scriptId) })
+                        ScriptRow(
+                            script = script,
+                            state = scriptStates[script.scriptId],
+                            onRemove = { onRemoveScript(script.scriptId) },
+                        )
                     }
                 }
             }
@@ -186,7 +192,11 @@ fun RemoteSourcesScreen(
 }
 
 @Composable
-private fun ScriptRow(script: ImportedScript, onRemove: () -> Unit) {
+private fun ScriptRow(
+    script: ImportedScript,
+    state: ScriptRuntimeState?,
+    onRemove: () -> Unit,
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -226,7 +236,7 @@ private fun ScriptRow(script: ImportedScript, onRemove: () -> Unit) {
                 )
             }
             Text(
-                text = stringResource(R.string.remote_script_runtime_note),
+                text = scriptStateText(state),
                 style = MiuixTheme.textStyles.footnote1,
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 maxLines = 1,
@@ -369,6 +379,16 @@ private fun AddRemoteEntryDialog(
             )
         }
     }
+}
+
+@Composable
+private fun scriptStateText(state: ScriptRuntimeState?): String = when (state) {
+    null, ScriptRuntimeState.Pending -> stringResource(R.string.remote_script_pending)
+    is ScriptRuntimeState.Loaded -> stringResource(
+        R.string.remote_script_sources,
+        state.sources.joinToString(" · ") { it.displayName },
+    )
+    is ScriptRuntimeState.Failed -> stringResource(R.string.remote_script_failed, state.message)
 }
 
 private fun Context.displayName(uri: Uri): String {

@@ -587,4 +587,7 @@
     <string name="remote_script_version">版本</string>
     <string name="remote_import_failed">导入失败：文件无效或为空</string>
     <string name="remote_script_runtime_note">当前版本尚未内置脚本运行引擎</string>
+    <string name="remote_script_pending">音源加载中…</string>
+    <string name="remote_script_failed">加载失败：%1$s</string>
+    <string name="remote_script_sources">音源：%1$s</string>
 </resources>

@@ -2369,9 +2369,11 @@ fun MeloxApp(
                                                     AppRoute.REMOTE_SOURCES -> {
                                                         val remoteEntries by viewModel.remoteEntries.collectAsStateWithLifecycle()
                                                         val remoteScripts by viewModel.importedScripts.collectAsStateWithLifecycle()
+                                                        val remoteScriptStates by viewModel.scriptStates.collectAsStateWithLifecycle()
                                                         RemoteSourcesScreen(
                                                             entries = remoteEntries,
                                                             scripts = remoteScripts,
+                                                            scriptStates = remoteScriptStates,
                                                             bottomContentPadding = routeBottomPadding,
                                                             onBack = navigateBack,
                                                             onPlayEntry = viewModel::playRemoteEntry,

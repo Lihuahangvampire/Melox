@@ -608,4 +608,7 @@
     <string name="remote_script_version">Version</string>
     <string name="remote_import_failed">Import failed: unsupported or empty file</string>
     <string name="remote_script_runtime_note">Script runtime adapter is not bundled in this build</string>
+    <string name="remote_script_pending">Loading source…</string>
+    <string name="remote_script_failed">Failed to load: %1$s</string>
+    <string name="remote_script_sources">Sources: %1$s</string>
 </resources>
